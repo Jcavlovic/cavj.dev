@@ -67,6 +67,7 @@ webhook:
     periodSeconds: 5
 
 # Operator configuration.
+
 config:
   # -- Specifies whether the secret should be created.
   create: true
