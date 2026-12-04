@@ -408,7 +408,7 @@ cluster:
     pg_hba:
       # - host all all 10.244.0.0/16 md5™
       - hostssl teleport        all             ::/0                    cert
-      - hostssl teleport        all             0.0.0.0/0               cer
+      - hostssl teleport        all             0.0.0.0/0               cert
 
     # -- PostgreSQL User Name Maps rules (lines to be appended to the pg_ident.conf file)
     pg_ident: []
@@ -477,7 +477,7 @@ cluster:
   console:
     # -- Deploys a console StatefulSet to run long-running commands against the cluster (e.g. `CREATE INDEX`).
     enabled: false
-    
+
   managed:
         roles:
           - name: teleport
