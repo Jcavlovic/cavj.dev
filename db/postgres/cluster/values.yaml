@@ -409,6 +409,13 @@ cluster:
       - hostssl teleport        all             ::/0                    cert
       - hostssl teleport        all             0.0.0.0/0               cert
 
+    managed:
+      roles:
+        - name: teleport
+          ensure: present
+          login: true
+          replication: true
+
     # -- PostgreSQL User Name Maps rules (lines to be appended to the pg_ident.conf file)
     pg_ident: []
       # - mymap   /^(.*)@mydomain\.com$      \1
