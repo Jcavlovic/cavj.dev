@@ -13,7 +13,7 @@
 #
 # Warning: The clusterName cannot be changed during a Teleport cluster's lifespan.
 # If you need to change it, you must redeploy a completely new cluster.
-clusterName: "teleport2.cavj.dev"
+clusterName: "teleport.cavj.dev"
 
 # Name for this kubernetes cluster to be used by teleport users.
 kubeClusterName: "cavlovicj-eks-cluster"
@@ -74,20 +74,19 @@ auth:
 
   extraVolumes:
     - name: postgres-ca
-      configMap:
-        name: postgres-ca
+      secret:
+        secretName: postgres-ca
+        defaultMode: 0640
+    - name: postgres-client
+      secret:
+        secretName: teleport-pg-client
+        defaultMode: 0640
 
   extraVolumeMounts:
     - name: postgres-ca
       mountPath: /var/lib/postgres-ca
       readOnly: true
 
-  extraEnv:
-    - name: PGPASSWORD
-      valueFrom:
-        secretKeyRef:
-          name: postgres-pass
-          key: password
   labels:
     env: dev
     region: us-west-1
