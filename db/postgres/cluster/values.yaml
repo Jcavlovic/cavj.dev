@@ -396,6 +396,7 @@ cluster:
       # At least one slot per Teleport Auth Service replica.
       max_replication_slots: "10"
       # max_connections: 300
+      wal_level: logical
 
     # -- Quorum-based Synchronous Replication
     synchronous: {}
@@ -407,8 +408,6 @@ cluster:
       # - host all all 10.244.0.0/16 md5™
       - hostssl teleport        all             ::/0                    cert
       - hostssl teleport        all             0.0.0.0/0               cert
-
-    wal_level: logical
 
     # -- PostgreSQL User Name Maps rules (lines to be appended to the pg_ident.conf file)
     pg_ident: []
