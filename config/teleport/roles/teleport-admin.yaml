@@ -1,0 +1,14 @@
+kind: role
+version: v7
+metadata:
+  name: teleport-admin
+  description: Teleport Admin Access
+spec:
+  options:
+    max_session_ttl: 4h
+    create_host_user_mode: keep
+  allow:
+    logins: ['{{email.local(external.email)}}']
+    host_groups: [sudo]
+    node_labels:
+      '*': '*'

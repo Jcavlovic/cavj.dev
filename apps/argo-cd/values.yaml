@@ -30,9 +30,7 @@ openshift:
 ## Custom resource configuration
 crds:
   # -- Install and upgrade CRDs
-  ## Disabled: CRDs are cluster-scoped and already owned by the `argocd` release
-  ## in the argocd namespace. This instance reuses them.
-  install: false
+  install: true
   # -- Keep CRDs on chart uninstall
   keep: true
   # -- Annotations to be added to all CRDs
@@ -98,8 +96,10 @@ global:
   addPrometheusAnnotations: false
 
   # -- Toggle and define pod-level security context.
-  # @default -- `{}` (See [values.yaml])
-  securityContext: {}
+  # @default -- See [values.yaml]
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
   #  runAsUser: 999
   #  runAsGroup: 999
   #  fsGroup: 999
@@ -226,37 +226,6 @@ configs:
     ## Ref: https://argo-cd.readthedocs.io/en/stable/user-guide/status-badge/
     statusbadge.enabled: false
 
-    # -- Canonical external URL. The chart defaults this to global.domain, but set it
-    # explicitly so it's obvious which host owns the OIDC/SAML callback.
-    url: https://argocd.cavj.dev
-
-    # -- Additional externally-facing base URLs that are allowed as redirect targets.
-    # Without this, reaching the UI through any host other than `url` above fails with
-    # "Invalid redirect URL: the protocol and host (including port) must match and the
-    # path must be within allowed URLs if provided".
-    #
-    # argocd.teleport.cavj.dev is the Teleport App Access route. Note the asymmetry:
-    # Dex's SAML ACS (`redirectURI` below) is a single fixed value on argocd.cavj.dev,
-    # so an SSO login started at the Teleport host still completes its callback on
-    # argocd.cavj.dev. That host must therefore stay reachable from the browser.
-    additionalUrls: |
-      - https://argocd.teleport.cavj.dev
-
-    dex.config: |
-      connectors:
-        - type: saml
-          id: teleport
-          name: Teleport
-          config:
-            ssoURL: https://teleport.cavj.dev/enterprise/saml-idp/sso
-            entityIssuer: https://argocd.cavj.dev/api/dex/callback
-            redirectURI: https://argocd.cavj.dev/api/dex/callback
-            usernameAttr: email
-            emailAttr: email
-            groupsAttr: groups
-            nameIDPolicyFormat: urn:oasis:names:tc:SAML:2.0:nameid-format:transient
-            caData: $argocd-dex-teleport-saml:caData
-
     # Dex configuration
     # dex.config: |
     #   connectors:
@@ -351,7 +320,9 @@ configs:
       jqPathExpressions:
         - '.metadata.annotations."notified.notifications.argoproj.io"'
         - '.metadata.annotations."argocd.argoproj.io/refresh"'
+        - '.metadata.annotations."argocd.argoproj.io/refresh-timestamp"'
         - '.metadata.annotations."argocd.argoproj.io/hydrate"'
+        - '.metadata.annotations."argocd.argoproj.io/hydrate-timestamp"'
         - '.operation'
     # -- Ignore Argo Rollouts generated fields
     # @default -- See [values.yaml]
@@ -459,6 +430,13 @@ configs:
         - ClusterBackgroundScanReport
         - UpdateRequest
 
+    # -- Additional resource exclusions to append to the default `resource.exclusions` list above,
+    # so that the defaults can be kept up to date without needing to duplicate/override them.
+    # These entries are always appended, never substituted: if you also set `resource.exclusions`
+    # yourself, they are appended to your value rather than to the chart defaults.
+    # @default -- `[]`
+    resourceExclusionsAdditional: []
+
   # Argo CD configuration parameters
   ## Ref: https://github.com/argoproj/argo-cd/blob/master/docs/operator-manual/argocd-cmd-params-cm.yaml
   params:
@@ -472,9 +450,6 @@ configs:
     # You can customize parameters by adding parameters here.
     # (e.g.)
     # otlp.address: ''
-
-    # -- Run argocd-server without internal TLS; Traefik terminates TLS at the ingress
-    server.insecure: true
 
   # Argo CD RBAC policy configuration
   ## Ref: https://github.com/argoproj/argo-cd/blob/master/docs/operator-manual/rbac.md
@@ -493,15 +468,7 @@ configs:
 
     # -- File containing user-defined policies and role definitions.
     # @default -- `''` (See [values.yaml])
-    ## Subjects on the left are literal values from the `groups` SAML attribute, which
-    ## Teleport maps as union(user.spec.traits.groups, user.spec.roles) — so both
-    ## Teleport role names and group traits are valid here, with no provider prefix.
-    ## Observed values for this cluster: admin, access, editor, auditor, saml-admin,
-    ## argocd-access, grafana-editor, db-access-postgres, cavlovicj-k8s-access,
-    ## linux-desktop-admins, cavlovicj-ec2-ssh-access
-    policy.csv: |
-      g, admin, role:admin
-      g, argocd-access, role:readonly
+    policy.csv: ""
     # Policy rules are in the form:
     #  p, subject, resource, action, object, effect
     # Role definitions and bindings are in the form:
@@ -560,6 +527,9 @@ configs:
       gitlab.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBFSMqzJeV9rUzU4kWitGjeR4PWSa29SPqJ1fVkhtj3Hw9xjLVXVYrU9QlYWrOLXBpQ6KWjbjTDTdDkoohFzgbEY=
       gitlab.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf
       gitlab.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCsj2bNKTBSpIYDEGk9KxsGh3mySTRgMtXL583qmBpzeQ+jqCMRgBqB98u3z++J1sKlXHWfM9dyhSevkMwSbhoR8XIq/U0tCNyokEi/ueaBMCvbcTHhO7FcwzY92WK4Yt0aGROY5qX2UKSeOvuP4D6TPqKF1onrSzH9bx9XUf2lEdWT/ia1NEKjunUqu1xOB/StKDHMoX4/OKyIzuS0q/T1zOATthvasJFoPrAjkohTyaDUz2LN5JoH839hViyEG82yB+MjcFV5MU3N1l1QL3cVUCh93xSaua1N85qivl+siMkPGbO5xR/En4iEY6K2XPASUEMaieWVNTRCtJ4S8H+9
+      ssh.bitbucket.org ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBPIQmuzMBuKdWeF4+a2sjSSpBK0iqitSQ+5BM9KhpexuGt20JpTVM7u5BDZngncgrqDMbWdxMWWOGtZ9UgbqgZE=
+      ssh.bitbucket.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO
+      ssh.bitbucket.org ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDQeJzhupRu0u0cdegZIa8e86EG2qOCsIsD1Xw0xSeiPDlCr7kq97NLmMbpKTX6Esc30NuoqEEHCuc7yWtwp8dI76EEEB1VqY9QJq6vk+aySyboD5QF61I/1WeTwu+deCbgKMGbUijeXhtfbxSxm6JwGrXrhBdofTsbKRUsrN1WoNgUa8uqN1Vx6WAJw1JHPhglEGGHea6QICwJOAr/6mrui/oB7pkaWKHj3z7d1IC4KWLtY47elvjbaTlkN04Kc/5LFEirorGYVbt15kAUlqGM65pk6ZBxtaO3+30LVlORZkxOh+LKL/BvbZ/iRNhItLqNyieoQj/uh/7Iv4uyH/cV/0b4WDSd3DptigWq84lJubb9t/DnZlrJazxyDCulTmKdOR7vs9gMTo+uoIrPSb8ScTtvw65+odKAlBj59dhnVp9zd7QUojOpXlL62Aw56U4oO+FALuevvMjiWeavKhJqlR7i5n9srYcrNV7ttmDw7kf/97P5zauIhxcjX+xHv4M=
       ssh.dev.azure.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC7Hr1oTWqNqOlzGJOfGJ4NakVyIzf1rXYd4d7wo6jBlkLvCA4odBlL0mDUyZ0/QUfTTqeu+tm22gOsv+VrVTMk6vwRU75gY/y9ut5Mb3bR5BV58dKXyq9A9UeB5Cakehn5Zgm6x1mKoVyf+FFn26iYqXJRgzIZZcZ5V6hrE0Qg39kZm4az48o0AUbf6Sp4SLdvnuMa2sVNwHBboS7EJkm57XQPVU3/QpyNLHbWDdzwtrlS+ez30S3AdYhLKEOxAG8weOnyrtLJAUen9mTkol8oII1edf7mWWbWVf0nBmly21+nZcmCTISQBtdcyPaEno7fFQMDD26/s0lfKob4Kw8H
       vs-ssh.visualstudio.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC7Hr1oTWqNqOlzGJOfGJ4NakVyIzf1rXYd4d7wo6jBlkLvCA4odBlL0mDUyZ0/QUfTTqeu+tm22gOsv+VrVTMk6vwRU75gY/y9ut5Mb3bR5BV58dKXyq9A9UeB5Cakehn5Zgm6x1mKoVyf+FFn26iYqXJRgzIZZcZ5V6hrE0Qg39kZm4az48o0AUbf6Sp4SLdvnuMa2sVNwHBboS7EJkm57XQPVU3/QpyNLHbWDdzwtrlS+ez30S3AdYhLKEOxAG8weOnyrtLJAUen9mTkol8oII1edf7mWWbWVf0nBmly21+nZcmCTISQBtdcyPaEno7fFQMDD26/s0lfKob4Kw8H
 
@@ -581,7 +551,7 @@ configs:
       #   -----END CERTIFICATE-----
 
     # -- Specifies if the argocd-tls-certs-cm configmap should be created by Helm.
-    create: true
+    create: true  
 
   # ConfigMap for Config Management Plugins
   # Ref: https://argo-cd.readthedocs.io/en/stable/operator-manual/config-management-plugins/
@@ -772,9 +742,10 @@ configs:
   #    background: linear-gradient(to bottom, #999, #777, #333, #222, #111);
   #  }
 
-# -- Array of extra K8s manifests to deploy
+# -- (list) Extra K8s manifests to deploy, as a list or a map. A map can be split over several values files, because Helm merges maps but replaces lists.
+# @default -- `[]`
 ## Note: Supports use of custom Helm templates
-extraObjects: []
+extraObjects:
   # - apiVersion: secrets-store.csi.x-k8s.io/v1
   #   kind: SecretProviderClass
   #   metadata:
@@ -846,6 +817,9 @@ controller:
     # -- Number of pods that are unavailable after eviction as number or percentage (eg.: 50%).
     ## Has higher precedence over `controller.pdb.minAvailable`
     maxUnavailable: ""
+    # -- Policy for evicting unhealthy (not ready) pods, either `IfHealthyBudget` or `AlwaysAllow`
+    ## Defaults to `IfHealthyBudget` if not set
+    unhealthyPodEvictionPolicy: ""
 
   ## Application controller Vertical Pod Autoscaler
   ## Ref: https://kubernetes.io/docs/concepts/workloads/autoscaling/#scaling-workloads-vertically/
@@ -874,6 +848,13 @@ controller:
     ## Ref: https://github.com/kubernetes/autoscaler/blob/master/vertical-pod-autoscaler/docs/api.md#verticalpodautoscalerspec
     ## NOTE: specify only zero or one recommender as of VPA 1.7.1
     recommenders: []
+    # -- Configures a startup resource boost for faster cold-start (application boot) resource allocation. NOTE: startupBoost is currently a GKE-specific extension to the VPA API and is only honored on GKE clusters; it is rendered only when set
+    ## Ref: https://cloud.google.com/kubernetes-engine/docs/how-to/boost-application-startup
+    startupBoost: {}
+      # cpu:
+      #   type: Factor
+      #   factor: 2
+      #   durationSeconds: 10
 
   ## Application controller image
   image:
@@ -1011,6 +992,28 @@ controller:
     successThreshold: 1
     # -- Number of seconds after which the [probe] times out
     timeoutSeconds: 1
+
+  ## Liveness probe for the application controller.
+  ## Disabled by default, matching upstream: Argo CD removed this probe deliberately
+  ## (argoproj/argo-cd#9557) because restarting an overloaded controller usually makes
+  ## things worse. Enable only if you have a known failure mode (e.g. deadlock) where
+  ## a restart is the correct remediation, and size the thresholds generously.
+  ## Ref: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+  livenessProbe:
+    # -- Enable Kubernetes liveness probe for Application controller
+    enabled: false
+    # -- Http path to use for the liveness probe
+    httpPath: /healthz
+    # -- Minimum consecutive failures for the [probe] to be considered failed after having succeeded
+    failureThreshold: 5
+    # -- Number of seconds after the container has started before [probe] is initiated
+    initialDelaySeconds: 10
+    # -- How often (in seconds) to perform the [probe]
+    periodSeconds: 30
+    # -- Minimum consecutive successes for the [probe] to be considered successful after having failed
+    successThreshold: 1
+    # -- Number of seconds after which the [probe] times out
+    timeoutSeconds: 5
 
   ## Startup probe for application controller (optional)
   ## Ref: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
@@ -1196,6 +1199,16 @@ dex:
   # @default -- `""` (defaults to global.runtimeClassName)
   runtimeClassName: ""
 
+  # -- The number of Dex server pods to run
+  ## Values above 1 need a persistent storage backend in `configs.cm."dex.config"`, the in-memory default does not share state.
+  replicas: 1
+
+  storage:
+    # -- Dex storage type. Renders the RBAC for `kubernetes` storage and validates `dex.replicas`.
+    ## Only set it when `configs.cm.create` is false, so the chart cannot read `configs.cm."dex.config"`.
+    # @default -- `""` (read from `storage.type` in `configs.cm."dex.config"`, `memory` when unset)
+    type: ""
+
   metrics:
     # -- Deploy metrics service
     enabled: false
@@ -1244,9 +1257,12 @@ dex:
     # -- Number of pods that are available after eviction as number or percentage (eg.: 50%)
     # @default -- `""` (defaults to 0 if not specified)
     minAvailable: ""
-    # -- Number of pods that are unavailble after eviction as number or percentage (eg.: 50%).
+    # -- Number of pods that are unavailable after eviction as number or percentage (eg.: 50%).
     ## Has higher precedence over `dex.pdb.minAvailable`
     maxUnavailable: ""
+    # -- Policy for evicting unhealthy (not ready) pods, either `IfHealthyBudget` or `AlwaysAllow`
+    ## Defaults to `IfHealthyBudget` if not set
+    unhealthyPodEvictionPolicy: ""
 
   ## Dex Vertical Pod Autoscaler
   ## Ref: https://kubernetes.io/docs/concepts/workloads/autoscaling/#scaling-workloads-vertically/
@@ -1275,13 +1291,20 @@ dex:
     ## Ref: https://github.com/kubernetes/autoscaler/blob/master/vertical-pod-autoscaler/docs/api.md#verticalpodautoscalerspec
     ## NOTE: specify only zero or one recommender as of VPA 1.7.1
     recommenders: []
+    # -- Configures a startup resource boost for faster cold-start (application boot) resource allocation. NOTE: startupBoost is currently a GKE-specific extension to the VPA API and is only honored on GKE clusters; it is rendered only when set
+    ## Ref: https://cloud.google.com/kubernetes-engine/docs/how-to/boost-application-startup
+    startupBoost: {}
+      # cpu:
+      #   type: Factor
+      #   factor: 2
+      #   durationSeconds: 10
 
   ## Dex image
   image:
     # -- Dex image repository
     repository: ghcr.io/dexidp/dex
     # -- Dex image tag
-    tag: v2.45.1
+    tag: v2.46.1
     # -- Dex imagePullPolicy
     # @default -- `""` (defaults to global.image.imagePullPolicy)
     imagePullPolicy: ""
@@ -1557,6 +1580,29 @@ redis:
   # @default -- `""` (defaults to global.runtimeClassName)
   runtimeClassName: ""
 
+  # -- Existing Secret name for the embedded Redis password. The Secret must contain the key `auth`.
+  # Only used when `redisSecretInit.enabled` is `false`, otherwise the secret name is `argocd-redis`.
+  # Only applies to the single node Redis deployment. With `redis-ha.enabled` use `redis-ha.existingSecret` instead,
+  # and for external Redis use `externalRedis.existingSecret`.
+  existingSecret: ""
+
+  ## TLS for the single node Redis deployment
+  ## Ref: https://redis.io/docs/latest/operate/oss_and_stack/management/security/encryption/
+  tls:
+    # -- Serve Redis over TLS only, and connect the Argo CD server, repo server and application controller to it over TLS.
+    # Only applies to the single node Redis deployment.
+    enabled: false
+    # -- Name of the Secret holding the Redis server certificate and key, such as one cert-manager creates.
+    # The certificate must name the Redis Service, which the Argo CD components connect to.
+    secretName: ""
+    # -- Key of the server certificate in that Secret
+    certFile: tls.crt
+    # -- Key of the server private key in that Secret
+    keyFile: tls.key
+    # -- Key of the CA certificate in that Secret, which the Argo CD components verify Redis with.
+    # Leave empty to verify Redis against the system CAs.
+    caCertFile: ca.crt
+
   ## Redis Pod Disruption Budget
   ## Ref: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
   pdb:
@@ -1569,9 +1615,12 @@ redis:
     # -- Number of pods that are available after eviction as number or percentage (eg.: 50%)
     # @default -- `""` (defaults to 0 if not specified)
     minAvailable: ""
-    # -- Number of pods that are unavailble after eviction as number or percentage (eg.: 50%).
+    # -- Number of pods that are unavailable after eviction as number or percentage (eg.: 50%).
     ## Has higher precedence over `redis.pdb.minAvailable`
     maxUnavailable: ""
+    # -- Policy for evicting unhealthy (not ready) pods, either `IfHealthyBudget` or `AlwaysAllow`
+    ## Defaults to `IfHealthyBudget` if not set
+    unhealthyPodEvictionPolicy: ""
 
   ## Redis Vertical Pod Autoscaler
   ## Ref: https://kubernetes.io/docs/concepts/workloads/autoscaling/#scaling-workloads-vertically/
@@ -1600,6 +1649,13 @@ redis:
     ## Ref: https://github.com/kubernetes/autoscaler/blob/master/vertical-pod-autoscaler/docs/api.md#verticalpodautoscalerspec
     ## NOTE: specify only zero or one recommender as of VPA 1.7.1
     recommenders: []
+    # -- Configures a startup resource boost for faster cold-start (application boot) resource allocation. NOTE: startupBoost is currently a GKE-specific extension to the VPA API and is only honored on GKE clusters; it is rendered only when set
+    ## Ref: https://cloud.google.com/kubernetes-engine/docs/how-to/boost-application-startup
+    startupBoost: {}
+      # cpu:
+      #   type: Factor
+      #   factor: 2
+      #   durationSeconds: 10
 
   ## Redis image
   image:
@@ -1623,7 +1679,7 @@ redis:
       # -- Repository to use for the redis-exporter
       repository: ghcr.io/oliver006/redis_exporter
       # -- Tag to use for the redis-exporter
-      tag: v1.89.0
+      tag: v1.97.0
       # -- Image pull policy for the redis-exporter
       # @default -- `""` (defaults to global.image.imagePullPolicy)
       imagePullPolicy: ""
@@ -1777,6 +1833,9 @@ redis:
     # -- Metrics container port
     metrics: 9121
 
+  # -- Host Network for redis pods
+  hostNetwork: false
+
   # -- [DNS configuration]
   dnsConfig: {}
   # -- Alternative DNS policy for Redis server pods
@@ -1902,8 +1961,10 @@ redis-ha:
     # -- Redis repository
     repository: ecr-public.aws.com/docker/library/redis
     # -- Redis tag
-    ## Do not upgrade to >= 7.4.0, otherwise you are no longer using an open source version of Redis
-    tag: 8.2.3-alpine
+    ## Do not use 7.4.0 <= v < 8.0.0, otherwise you are no longer using an open source version of Redis
+    ## Runs ahead of the upstream HA manifests' pin: the redis 8.2.x line is only built on Alpine 3.22,
+    ## whose OpenSSL carries known vulnerabilities (GHSA-5p3w-hgjv-f6q3 report); 8.6.x is the patched base.
+    tag: 8.6.4-alpine
   ## Prometheus redis-exporter sidecar
   exporter:
     # -- Enable Prometheus redis-exporter sidecar
@@ -1911,7 +1972,7 @@ redis-ha:
     # -- Repository to use for the redis-exporter
     image: ghcr.io/oliver006/redis_exporter
     # -- Tag to use for the redis-exporter
-    tag: v1.75.0
+    tag: v1.97.0
   persistentVolume:
     # -- Configures persistence on Redis nodes
     enabled: false
@@ -1925,6 +1986,18 @@ redis-ha:
       # -- Will save the DB if both the given number of seconds and the given number of write operations against the DB occurred. `""`  is disabled
       # @default -- `'""'`
       save: '""'
+  ## Redis sentinel specific configuration options
+  sentinel:
+    # -- Sentinel container lifecycle hooks. The default `postStart` hook resets the sentinel state after a rolling update to prevent high CPU usage
+    # @default -- See [values.yaml]
+    lifecycle:
+      postStart:
+        exec:
+          ## Note: the reset command hardcodes the master group name `argocd`. If you override `redis-ha.redis.masterGroupName`, you must override this hook to match.
+          command:
+            - '/bin/sh'
+            - '-c'
+            - 'sleep 30; redis-cli -p 26379 sentinel reset argocd'
   ## Enables a HA Proxy for better LoadBalancing / Sentinel Master support. Automatically proxies to Redis master.
   haproxy:
     # -- Enabled HAProxy LoadBalancing/Proxy
@@ -1956,6 +2029,7 @@ redis-ha:
   auth: true
   # -- Existing Secret to use for redis-ha authentication.
   # By default the redis-secret-init Job is generating this Secret.
+  # When `redisSecretInit.enabled` is `false`, the Argo CD components read the Redis password from this Secret too (key `redis-ha.authKey`).
   existingSecret: argocd-redis
 
   # -- Whether the Redis server pods should be forced to run on separate nodes.
@@ -2064,7 +2138,10 @@ redisSecretInit:
       type: RuntimeDefault
 
   # -- Redis secret-init Job pod-level security context
-  securityContext: {}
+  # @default -- See [values.yaml]
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
 
   serviceAccount:
     # -- Create a service account for the redis pod
@@ -2080,6 +2157,14 @@ redisSecretInit:
   # @default -- `""` (defaults to global.priorityClassName)
   priorityClassName: ""
 
+  # -- Host Network for redis-secret-init pods
+  hostNetwork: false
+
+  # -- [DNS configuration]
+  dnsConfig: {}
+  # -- Alternative DNS policy for Redis secret-init Job
+  dnsPolicy: "ClusterFirst"
+
   # -- Assign custom [affinity] rules to the Redis secret-init Job
   affinity: {}
 
@@ -2093,6 +2178,9 @@ redisSecretInit:
 
 ## Server
 server:
+  # -- Enable Argo CD server. Set to `false` for an Argo CD Core installation (see [Argo CD Core](#argo-cd-core))
+  enabled: true
+
   # -- Argo CD server name
   name: server
 
@@ -2148,6 +2236,9 @@ server:
     # -- Number of pods that are unavailable after eviction as number or percentage (eg.: 50%).
     ## Has higher precedence over `server.pdb.minAvailable`
     maxUnavailable: ""
+    # -- Policy for evicting unhealthy (not ready) pods, either `IfHealthyBudget` or `AlwaysAllow`
+    ## Defaults to `IfHealthyBudget` if not set
+    unhealthyPodEvictionPolicy: ""
 
   ## Argo CD server Vertical Pod Autoscaler
   ## Ref: https://kubernetes.io/docs/concepts/workloads/autoscaling/#scaling-workloads-vertically/
@@ -2176,6 +2267,13 @@ server:
     ## Ref: https://github.com/kubernetes/autoscaler/blob/master/vertical-pod-autoscaler/docs/api.md#verticalpodautoscalerspec
     ## NOTE: specify only zero or one recommender as of VPA 1.7.1
     recommenders: []
+    # -- Configures a startup resource boost for faster cold-start (application boot) resource allocation. NOTE: startupBoost is currently a GKE-specific extension to the VPA API and is only honored on GKE clusters; it is rendered only when set
+    ## Ref: https://cloud.google.com/kubernetes-engine/docs/how-to/boost-application-startup
+    startupBoost: {}
+      # cpu:
+      #   type: Factor
+      #   factor: 2
+      #   durationSeconds: 10
 
   ## Argo CD server image
   image:
@@ -2224,7 +2322,7 @@ server:
       # -- Repository to use for extension installer image
       repository: "quay.io/argoprojlabs/argocd-extension-installer"
       # -- Tag to use for extension installer image
-      tag: "v1.0.1"
+      tag: "v1.1.0"
       # -- Image pull policy for extensions
       # @default -- `""` (defaults to global.image.imagePullPolicy)
       imagePullPolicy: ""
@@ -2239,6 +2337,18 @@ server:
     #        value: https://github.com/argoproj-labs/argocd-extension-metrics/releases/download/v1.0.0/extension.tar.gz
     #      - name: EXTENSION_CHECKSUM_URL
     #        value: https://github.com/argoproj-labs/argocd-extension-metrics/releases/download/v1.0.0/extension_checksums.txt
+    ## Extensions from a private host can mount a headers file, such as a Secret listed in server.volumes
+    ## Ref: https://github.com/argoproj-labs/argocd-extension-installer#private-extensions
+    #  - name: private-extension
+    #    env:
+    #      - name: EXTENSION_URL
+    #        value: https://api.github.com/repos/some-org/some-repo/releases/assets/123456
+    #      - name: EXTENSION_HTTP_HEADERS_FILE
+    #        value: /etc/argocd-extension/headers
+    #    volumeMounts:
+    #      - name: extension-headers
+    #        mountPath: /etc/argocd-extension
+    #        readOnly: true
 
     # -- Server UI extensions container-level security context
     # @default -- See [values.yaml]
@@ -2634,7 +2744,7 @@ server:
   # Argo CD server ingress configuration
   ingress:
     # -- Enable an ingress resource for the Argo CD server
-    enabled: true
+    enabled: false
     # -- Specific implementation for ingress controller. One of `generic`, `aws` or `gke`
     ## Additional configuration might be required in related configuration sections
     controller: generic
@@ -2642,17 +2752,16 @@ server:
     labels: {}
     # -- Additional ingress annotations
     ## Ref: https://argo-cd.readthedocs.io/en/stable/operator-manual/ingress/#option-1-ssl-passthrough
-    annotations:
-      cert-manager.io/cluster-issuer: letsencrypt-prod
-      traefik.ingress.kubernetes.io/router.entrypoints: websecure
-      traefik.ingress.kubernetes.io/router.tls: "true"
+    annotations: {}
+      # nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+      # nginx.ingress.kubernetes.io/ssl-passthrough: "true"
 
     # -- Defines which ingress controller will implement the resource
-    ingressClassName: traefik
+    ingressClassName: ""
 
     # -- Argo CD server hostname
     # @default -- `""` (defaults to global.domain)
-    hostname: argocd.cavj.dev
+    hostname: ""
 
     # -- The path to Argo CD server
     path: /
@@ -2663,7 +2772,7 @@ server:
     # -- Enable TLS configuration for the hostname defined at `server.ingress.hostname`
     ## TLS certificate will be retrieved from a TLS secret `argocd-server-tls`
     ## You can create this secret via `certificate` or `certificateSecret` option
-    tls: true
+    tls: false
 
     # -- The list of additional hostnames to be covered by ingress record
     # @default -- `[]` (See [values.yaml])
@@ -2678,7 +2787,7 @@ server:
       # - path: /*
       #   pathType: Prefix
       #   backend:
-      #     service:    
+      #     service:
       #       name: ssl-redirect
       #       port:
       #         name: use-annotation
@@ -2938,8 +3047,8 @@ server:
   # Gateway API ListenerSet configuration
   # NOTE: Gateway API support is in EXPERIMENTAL status
   # ListenerSet allows attaching additional listeners to an existing Gateway
-  # Requires Gateway API v1alpha2 and a controller that supports ListenerSet
-  # Refer to https://gateway-api.sigs.k8s.io/reference/spec/#gateway.networking.k8s.io/v1alpha2.ListenerSet
+  # Requires Gateway API v1.5+ and a controller that supports ListenerSet
+  # Refer to https://gateway-api.sigs.k8s.io/reference/api-spec/1.5/spec/#listenerset
   listenerset:
     # -- Enable ListenerSet resource for Argo CD server (Gateway API)
     enabled: false
@@ -2955,7 +3064,7 @@ server:
       # namespace: example-gateway-namespace
     # -- Hostname for the synthesized listener. Defaults to global.domain when empty.
     hostname: ""
-    # -- Name of the synthesized listener. Also used as sectionName in auto-derived httproute parentRefs.
+    # -- Name of the synthesized listener. Also used as sectionName in auto-derived httproute parentRefs. When `listeners` is set, sectionName is only kept if one of the listeners has this name.
     listenerName: https
     # -- Port for the synthesized listener
     port: 443
@@ -3061,6 +3170,9 @@ repoServer:
     # -- Number of pods that are unavailable after eviction as number or percentage (eg.: 50%).
     ## Has higher precedence over `repoServer.pdb.minAvailable`
     maxUnavailable: ""
+    # -- Policy for evicting unhealthy (not ready) pods, either `IfHealthyBudget` or `AlwaysAllow`
+    ## Defaults to `IfHealthyBudget` if not set
+    unhealthyPodEvictionPolicy: ""
 
   ## Repo server Vertical Pod Autoscaler
   ## Ref: https://kubernetes.io/docs/concepts/workloads/autoscaling/#scaling-workloads-vertically/
@@ -3089,6 +3201,13 @@ repoServer:
     ## Ref: https://github.com/kubernetes/autoscaler/blob/master/vertical-pod-autoscaler/docs/api.md#verticalpodautoscalerspec
     ## NOTE: specify only zero or one recommender as of VPA 1.7.1
     recommenders: []
+    # -- Configures a startup resource boost for faster cold-start (application boot) resource allocation. NOTE: startupBoost is currently a GKE-specific extension to the VPA API and is only honored on GKE clusters; it is rendered only when set
+    ## Ref: https://cloud.google.com/kubernetes-engine/docs/how-to/boost-application-startup
+    startupBoost: {}
+      # cpu:
+      #   type: Factor
+      #   factor: 2
+      #   durationSeconds: 10
 
   ## Repo server image
   image:
@@ -3503,6 +3622,9 @@ applicationSet:
     # -- Number of pods that are unavailable after eviction as number or percentage (eg.: 50%).
     ## Has higher precedence over `applicationSet.pdb.minAvailable`
     maxUnavailable: ""
+    # -- Policy for evicting unhealthy (not ready) pods, either `IfHealthyBudget` or `AlwaysAllow`
+    ## Defaults to `IfHealthyBudget` if not set
+    unhealthyPodEvictionPolicy: ""
 
   ## ApplicationSet controller Vertical Pod Autoscaler
   ## Ref: https://kubernetes.io/docs/concepts/workloads/autoscaling/#scaling-workloads-vertically/
@@ -3531,6 +3653,13 @@ applicationSet:
     ## Ref: https://github.com/kubernetes/autoscaler/blob/master/vertical-pod-autoscaler/docs/api.md#verticalpodautoscalerspec
     ## NOTE: specify only zero or one recommender as of VPA 1.7.1
     recommenders: []
+    # -- Configures a startup resource boost for faster cold-start (application boot) resource allocation. NOTE: startupBoost is currently a GKE-specific extension to the VPA API and is only honored on GKE clusters; it is rendered only when set
+    ## Ref: https://cloud.google.com/kubernetes-engine/docs/how-to/boost-application-startup
+    startupBoost: {}
+      # cpu:
+      #   type: Factor
+      #   factor: 2
+      #   durationSeconds: 10
 
   ## ApplicationSet controller image
   image:
@@ -3933,8 +4062,8 @@ applicationSet:
   ## Ref: https://argocd-applicationset.readthedocs.io/en/master/Generators-Git/#webhook-configuration
   # NOTE: Gateway API support is in EXPERIMENTAL status
   # ListenerSet allows attaching additional listeners to an existing Gateway
-  # Requires Gateway API v1alpha2 and a controller that supports ListenerSet
-  # Refer to https://gateway-api.sigs.k8s.io/reference/spec/#gateway.networking.k8s.io/v1alpha2.ListenerSet
+  # Requires Gateway API v1.5+ and a controller that supports ListenerSet
+  # Refer to https://gateway-api.sigs.k8s.io/reference/api-spec/1.5/spec/#listenerset
   listenerset:
     # -- Enable ListenerSet resource for Argo CD ApplicationSet webhook (Gateway API)
     enabled: false
@@ -3950,7 +4079,7 @@ applicationSet:
       # namespace: example-gateway-namespace
     # -- Hostname for the synthesized listener. Defaults to global.domain when empty.
     hostname: ""
-    # -- Name of the synthesized listener. Also used as sectionName in auto-derived httproute parentRefs.
+    # -- Name of the synthesized listener. Also used as sectionName in auto-derived httproute parentRefs. When `listeners` is set, sectionName is only kept if one of the listeners has this name.
     listenerName: https
     # -- Port for the synthesized listener
     port: 443
@@ -4025,6 +4154,9 @@ notifications:
     # -- Number of pods that are unavailable after eviction as number or percentage (eg.: 50%).
     ## Has higher precedence over `notifications.pdb.minAvailable`
     maxUnavailable: ""
+    # -- Policy for evicting unhealthy (not ready) pods, either `IfHealthyBudget` or `AlwaysAllow`
+    ## Defaults to `IfHealthyBudget` if not set
+    unhealthyPodEvictionPolicy: ""
 
   ## Notifications controller Vertical Pod Autoscaler
   ## Ref: https://kubernetes.io/docs/concepts/workloads/autoscaling/#scaling-workloads-vertically/
@@ -4053,6 +4185,13 @@ notifications:
     ## Ref: https://github.com/kubernetes/autoscaler/blob/master/vertical-pod-autoscaler/docs/api.md#verticalpodautoscalerspec
     ## NOTE: specify only zero or one recommender as of VPA 1.7.1
     recommenders: []
+    # -- Configures a startup resource boost for faster cold-start (application boot) resource allocation. NOTE: startupBoost is currently a GKE-specific extension to the VPA API and is only honored on GKE clusters; it is rendered only when set
+    ## Ref: https://cloud.google.com/kubernetes-engine/docs/how-to/boost-application-startup
+    startupBoost: {}
+      # cpu:
+      #   type: Factor
+      #   factor: 2
+      #   durationSeconds: 10
 
   ## Notifications controller image
   image:
@@ -4853,3 +4992,10 @@ commitServer:
     ## Ref: https://github.com/kubernetes/autoscaler/blob/master/vertical-pod-autoscaler/docs/api.md#verticalpodautoscalerspec
     ## NOTE: specify only zero or one recommender as of VPA 1.7.1
     recommenders: []
+    # -- Configures a startup resource boost for faster cold-start (application boot) resource allocation. NOTE: startupBoost is currently a GKE-specific extension to the VPA API and is only honored on GKE clusters; it is rendered only when set
+    ## Ref: https://cloud.google.com/kubernetes-engine/docs/how-to/boost-application-startup
+    startupBoost: {}
+      # cpu:
+      #   type: Factor
+      #   factor: 2
+      #   durationSeconds: 10

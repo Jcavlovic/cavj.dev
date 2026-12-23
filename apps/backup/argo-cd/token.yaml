@@ -1,0 +1,10 @@
+kind: token
+version: v2
+metadata:
+  name: cavlovicj-eks-iam-token
+spec:
+  roles: [Discovery, Kube]
+  join_method: iam
+  allow:
+  - aws_account: "278576220453"
+    aws_arn: "arn:aws:sts::278576220453:assumed-role/cavlovicj-ec2-role/*"

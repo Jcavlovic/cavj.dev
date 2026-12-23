@@ -1,0 +1,16 @@
+kind: role
+version: v7
+metadata:
+  name: base
+  description: No standing privileges, can request the access roles
+spec:
+  options:
+    max_session_ttl: 8h
+  allow:
+    request:
+      roles:
+        - kube-access
+        - ssh-access
+        - ssh-root-access
+      max_duration: 8h
+  deny: {}
